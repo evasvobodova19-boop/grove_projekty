@@ -1,0 +1,31 @@
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Databáze a jejich pomocné soubory
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Citlivá konfigurace
+.env
+.env.*
+.vscode/sftp.json
+
+# Logy
+*.log
+
+# Systémové soubory
+.DS_Store
+Thumbs.db
+
+# Zalozni soubory editoru
+*.save
+*.save.*

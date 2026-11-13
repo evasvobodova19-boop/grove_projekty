@@ -4,6 +4,8 @@ import logging
 from config import MEASUREMENT_INTERVAL
 from sensor_reader import read_measurement
 from display import initialize_display, show_measurement, show_error
+from database import initialize_database
+from database_seed import seed_database
 
 logging.basicConfig(
     level=logging.INFO,
@@ -13,6 +15,8 @@ logging.basicConfig(
 
 
 def main():
+    initialize_database()
+    seed_database()
     initialize_display()
     
     try:

@@ -97,12 +97,12 @@ def initialize_database():
                 value NOT NULL,
                 
                 FOREIGN KEY (reading_id)
-                    REFERENCES data_types(id)
+                    REFERENCES readings(id)
                     ON DELETE RESTRICT,
                     
                 FOREIGN KEY (measurement_type_id)
                     REFERENCES measurement_types(id)
-                    ON DELETE RESTRICT
+                    ON DELETE RESTRICT,
                     
                 UNIQUE (reading_id, measurement_type_id)
             );

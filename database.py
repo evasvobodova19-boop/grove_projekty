@@ -11,7 +11,7 @@ def get_connection():
     connection = sqlite3.connect(DATABASE_FILE)
     
     try:
-        connection.execute("PRAGMA foreing_keys = ON")
+        connection.execute("PRAGMA foreign_keys = ON")
         
         yield connection
         

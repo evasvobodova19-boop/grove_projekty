@@ -1,3 +1,5 @@
+import sqlite3
+
 import pytest
 
 import database
@@ -162,3 +164,95 @@ def test_get_connection_enables_foreign_keys(isolated_database):
             enabled = connection.execute("PRAGMA foreign_keys").fetchone()[0]
 
             assert enabled == 1
+
+
+def test_sensor_rejects_nonexistent_sensor_type(isolated_database):
+    database.initialize_database()
+
+    with database.get_connection() as connection:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM sensor_types WHERE id = ?", (999,)
+        ).fetchone()[0] == 0
+
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY constraint failed"):
+            connection.execute(
+                "INSERT INTO sensors (code, name, sensor_type_id, created_at) "
+                "VALUES (?, ?, ?, ?)",
+                ("INVALID_SENSOR", "Invalid sensor", 999, "2026-01-01T00:00:00"),
+            )
+
+        assert connection.execute(
+            "SELECT COUNT(*) FROM sensors"
+        ).fetchone()[0] == 0
+
+
+def test_cannot_delete_sensor_type_used_by_sensor(isolated_database):
+    database.initialize_database()
+
+    with database.get_connection() as connection:
+        sensor_type_id = connection.execute(
+            "INSERT INTO sensor_types (code, name) VALUES (?, ?)",
+            ("DHT", "Temperature and humidity sensor"),
+        ).lastrowid
+        sensor_id = connection.execute(
+            "INSERT INTO sensors (code, name, sensor_type_id, created_at) "
+            "VALUES (?, ?, ?, ?)",
+            ("DHT_1", "Room sensor", sensor_type_id, "2026-01-01T00:00:00"),
+        ).lastrowid
+
+    with database.get_connection() as connection:
+        with pytest.raises(
+            sqlite3.IntegrityError, match="FOREIGN KEY constraint failed"
+        ):
+            connection.execute(
+                "DELETE FROM sensor_types WHERE id = ?", (sensor_type_id,)
+            )
+
+    with database.get_connection() as connection:
+        assert connection.execute(
+            "SELECT code, name FROM sensor_types WHERE id = ?",
+            (sensor_type_id,),
+        ).fetchone() == ("DHT", "Temperature and humidity sensor")
+        assert connection.execute(
+            "SELECT code, sensor_type_id FROM sensors WHERE id = ?",
+            (sensor_id,),
+        ).fetchone() == ("DHT_1", sensor_type_id)
+
+
+def test_sensor_active_check_constraint(isolated_database):
+    database.initialize_database()
+
+    with database.get_connection() as connection:
+        sensor_type_id = connection.execute(
+            "INSERT INTO sensor_types (code, name) VALUES (?, ?)",
+            ("DHT", "Temperature and humidity sensor"),
+        ).lastrowid
+
+        for active in (0, 1):
+            connection.execute(
+                "INSERT INTO sensors "
+                "(code, name, sensor_type_id, active, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (
+                    "DHT_{}".format(active), "Room sensor", sensor_type_id,
+                    active, "2026-01-01T00:00:00",
+                ),
+            )
+
+        with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"):
+            connection.execute(
+                "INSERT INTO sensors "
+                "(code, name, sensor_type_id, active, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (
+                    "DHT_INVALID", "Invalid sensor", sensor_type_id,
+                    2, "2026-01-01T00:00:00",
+                ),
+            )
+
+    with database.get_connection() as connection:
+        rows = connection.execute(
+            "SELECT code, active FROM sensors ORDER BY code"
+        ).fetchall()
+
+    assert rows == [("DHT_0", 0), ("DHT_1", 1)]

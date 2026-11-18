@@ -122,20 +122,20 @@ def test_initialize_creates_schema(isolated_database):
             "WHERE type = 'index' AND sql IS NOT NULL"
         ))
         assert indexes == {
-            "idx_readings_sensors_measured_at": "readings",
-            "idx_measuremt_values_type": "measurement_values",
+            "idx_readings_sensor_id_measured_at": "readings",
+            "idx_measurement_values_measurement_type_id": "measurement_values",
         }
 
         reading_columns = [
             row[2]
             for row in connection.execute(
-                "PRAGMA index_info('idx_readings_sensors_measured_at')"
+                "PRAGMA index_info('idx_readings_sensor_id_measured_at')"
             )
         ]
         value_columns = [
             row[2]
             for row in connection.execute(
-                "PRAGMA index_info('idx_measuremt_values_type')"
+                "PRAGMA index_info('idx_measurement_values_measurement_type_id')"
             )
         ]
 

@@ -107,10 +107,10 @@ def initialize_database():
                 UNIQUE (reading_id, measurement_type_id)
             );
             
-            CREATE INDEX IF NOT EXISTS idx_readings_sensors_measured_at
+            CREATE INDEX IF NOT EXISTS idx_readings_sensor_id_measured_at
                 ON readings(sensor_id, measured_at);
                 
-            CREATE INDEX IF NOT EXISTS idx_measuremt_values_type
+            CREATE INDEX IF NOT EXISTS idx_measurement_values_measurement_type_id
                 ON measurement_values(measurement_type_id);
                 
         """)

@@ -11,7 +11,7 @@ def read_measurement():
 	)
 	
 	return {
-		"measuredAt": datetime.now(timezone.utc).isoformat(),
+		"measured_at": datetime.now(timezone.utc).isoformat(),
 		"temperature": temperature,
 		"humidity": humidity
 	}

@@ -50,3 +50,19 @@ def seed_database():
                 ("HUMIDITY", "Relative humidity", "REAL", "PERCENT")
             ]
         )
+
+        for measurement_code in ("TEMPERATURE", "HUMIDITY"):
+            ids = connection.execute(
+                "SELECT sensor_types.id, measurement_types.id "
+                "FROM sensor_types CROSS JOIN measurement_types "
+                "WHERE sensor_types.code = ? AND measurement_types.code = ?",
+                ("DHT", measurement_code),
+            ).fetchone()
+            if ids is None:
+                raise ValueError("Cannot seed DHT mapping for {}".format(measurement_code))
+
+            connection.execute(
+                "INSERT OR IGNORE INTO sensor_type_measurement_types "
+                "(sensor_type_id, measurement_type_id) VALUES (?, ?)",
+                ids,
+            )

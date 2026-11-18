@@ -1,10 +1,12 @@
 import sqlite3
+from pathlib import Path
 from unittest.mock import Mock, call
 
 import pytest
 
 import database
 import unit_of_work
+from database_seed import seed_database
 from unit_of_work import UnitOfWork
 
 
@@ -14,6 +16,7 @@ TABLES = {
     "units",
     "sensors",
     "measurement_types",
+    "sensor_type_measurement_types",
     "readings",
     "measurement_values",
 }
@@ -186,6 +189,109 @@ def test_initialize_leaves_tables_empty(isolated_database):
             ).fetchone()[0]
 
             assert count == 0, table
+
+
+def test_sensor_type_measurement_mapping_constraints(initialized_database):
+    with database.get_connection() as connection:
+        sensor_type_id = connection.execute(
+            "INSERT INTO sensor_types (code, name) VALUES ('TEST', 'Test sensor')"
+        ).lastrowid
+        data_type_id = connection.execute(
+            "INSERT INTO data_types (code, name) VALUES ('REAL', 'Real number')"
+        ).lastrowid
+        measurement_type_id = connection.execute(
+            "INSERT INTO measurement_types (code, name, data_type_id) "
+            "VALUES ('TEST', 'Test measurement', ?)", (data_type_id,)
+        ).lastrowid
+        insert_mapping = (
+            "INSERT INTO sensor_type_measurement_types (sensor_type_id, measurement_type_id) "
+            "VALUES (?, ?)"
+        )
+        connection.execute(insert_mapping, (sensor_type_id, measurement_type_id))
+
+        with pytest.raises(sqlite3.IntegrityError, match="UNIQUE constraint failed"):
+            connection.execute(insert_mapping, (sensor_type_id, measurement_type_id))
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY constraint failed"):
+            connection.execute(insert_mapping, (sensor_type_id + 1, measurement_type_id))
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY constraint failed"):
+            connection.execute(insert_mapping, (sensor_type_id, measurement_type_id + 1))
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY constraint failed"):
+            connection.execute("DELETE FROM sensor_types WHERE id = ?", (sensor_type_id,))
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY constraint failed"):
+            connection.execute(
+                "DELETE FROM measurement_types WHERE id = ?", (measurement_type_id,)
+            )
+
+
+def measurement_mappings(connection):
+    return connection.execute(
+        "SELECT sensor_types.code, measurement_types.code "
+        "FROM sensor_type_measurement_types AS mapping "
+        "JOIN sensor_types ON sensor_types.id = mapping.sensor_type_id "
+        "JOIN measurement_types ON measurement_types.id = mapping.measurement_type_id "
+        "ORDER BY sensor_types.code, measurement_types.code"
+    ).fetchall()
+
+
+def test_initialize_and_seed_preserve_custom_mappings(initialized_database):
+    seed_database()
+    with database.get_connection() as connection:
+        assert measurement_mappings(connection) == [("DHT", "HUMIDITY"), ("DHT", "TEMPERATURE")]
+        connection.execute(
+            "INSERT INTO sensor_types (code, name) VALUES ('CUSTOM', 'Custom sensor')"
+        )
+        connection.execute(
+            "INSERT INTO sensor_type_measurement_types (sensor_type_id, measurement_type_id) "
+            "VALUES ((SELECT id FROM sensor_types WHERE code = 'CUSTOM'), "
+            "(SELECT id FROM measurement_types WHERE code = 'TEMPERATURE'))"
+        )
+
+    database.initialize_database()
+    seed_database()
+
+    with database.get_connection() as connection:
+        assert measurement_mappings(connection) == [
+            ("CUSTOM", "TEMPERATURE"), ("DHT", "HUMIDITY"), ("DHT", "TEMPERATURE")
+        ]
+
+
+def test_initialize_adds_mapping_table_to_existing_database(isolated_database):
+    original_schema = Path(__file__).with_name("fixtures") / "schema_before_sensor_type_measurements.sql"
+    with database.get_connection() as connection:
+        connection.executescript(original_schema.read_text(encoding="utf-8"))
+        tables = connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        assert {row[0] for row in tables} == TABLES - {"sensor_type_measurement_types"}
+        connection.executescript("""
+            INSERT INTO sensor_types (id, code, name) VALUES (10, 'DHT', 'Original DHT');
+            INSERT INTO data_types (id, code, name) VALUES (20, 'REAL', 'Original real');
+            INSERT INTO measurement_types (id, code, name, data_type_id)
+                VALUES (30, 'TEMPERATURE', 'Original temperature', 20);
+            INSERT INTO sensors (id, code, name, sensor_type_id, created_at)
+                VALUES (40, 'DHT_1', 'Original sensor', 10, '2026-01-01T00:00:00');
+            INSERT INTO readings (id, sensor_id, measured_at, created_at)
+                VALUES (50, 40, '2026-01-01T01:00:00', '2026-01-01T01:00:01');
+            INSERT INTO measurement_values (id, reading_id, measurement_type_id, value)
+                VALUES (60, 50, 30, 21.5);
+        """)
+        historical_rows = {
+            table: connection.execute('SELECT * FROM "{}"'.format(table)).fetchall()
+            for table in ("sensors", "readings", "measurement_values")
+        }
+
+    database.initialize_database()
+    seed_database()
+
+    with database.get_connection() as connection:
+        for table, rows in historical_rows.items():
+            assert connection.execute('SELECT * FROM "{}"'.format(table)).fetchall() == rows
+        assert connection.execute(
+            "SELECT id, name FROM sensor_types WHERE code = 'DHT'"
+        ).fetchone() == (10, "Original DHT")
+        assert connection.execute(
+            "SELECT id, name FROM measurement_types WHERE code = 'TEMPERATURE'"
+        ).fetchone() == (30, "Original temperature")
+        assert measurement_mappings(connection) == [("DHT", "HUMIDITY"), ("DHT", "TEMPERATURE")]
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
 def test_get_connection_commits_changes(isolated_database):

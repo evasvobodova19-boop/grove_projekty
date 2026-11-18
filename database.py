@@ -84,6 +84,16 @@ def initialize_database():
                     ON DELETE RESTRICT
             );
             
+            CREATE TABLE IF NOT EXISTS sensor_type_measurement_types (
+                sensor_type_id INTEGER NOT NULL,
+                measurement_type_id INTEGER NOT NULL,
+                PRIMARY KEY (sensor_type_id, measurement_type_id),
+                FOREIGN KEY (sensor_type_id)
+                    REFERENCES sensor_types(id) ON DELETE RESTRICT,
+                FOREIGN KEY (measurement_type_id)
+                    REFERENCES measurement_types(id) ON DELETE RESTRICT
+            );
+
             CREATE TABLE IF NOT EXISTS readings (
                 id INTEGER PRIMARY KEY,
                 sensor_id INTEGER NOT NULL,

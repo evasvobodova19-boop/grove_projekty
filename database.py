@@ -4,15 +4,21 @@ from contextlib import contextmanager
 
 from config import DATA_DIR, DATABASE_FILE
 
-@contextmanager
-def get_connection():
+def open_connection():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    
     connection = sqlite3.connect(DATABASE_FILE)
-    
     try:
         connection.execute("PRAGMA foreign_keys = ON")
-        
+    except BaseException:
+        connection.close()
+        raise
+    return connection
+
+
+@contextmanager
+def get_connection():
+    connection = open_connection()
+    try:
         yield connection
         
         connection.commit()

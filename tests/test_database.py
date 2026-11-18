@@ -1,8 +1,11 @@
 import sqlite3
+from unittest.mock import Mock, call
 
 import pytest
 
 import database
+import unit_of_work
+from unit_of_work import UnitOfWork
 
 
 TABLES = {
@@ -329,3 +332,110 @@ def test_sensor_active_check_constraint(isolated_database):
         ).fetchall()
 
     assert rows == [("DHT_0", 0), ("DHT_1", 1)]
+
+
+@pytest.fixture
+def initialized_database(isolated_database):
+    database.initialize_database()
+
+
+def test_unit_of_work_commit_finishes_transaction(initialized_database):
+    uow = UnitOfWork()
+    with uow:
+        connection = uow.connection
+        connection.execute("INSERT INTO sensor_types (code, name) VALUES ('DHT', 'DHT')")
+        uow.commit()
+
+        with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
+            connection.execute("BEGIN")
+        with pytest.raises(RuntimeError, match="no active connection"):
+            uow.commit()
+
+    with pytest.raises(RuntimeError, match="entered once"):
+        with uow:
+            pytest.fail("A second transaction was opened")
+
+    with database.get_connection() as connection:
+        assert connection.execute("SELECT code FROM sensor_types").fetchall() == [("DHT",)]
+
+
+@pytest.mark.parametrize(
+    "fail_rollback, fail_close",
+    [
+        pytest.param(False, False, id="cleanup-succeeds"),
+        pytest.param(True, False, id="rollback-fails"),
+        pytest.param(True, True, id="rollback-and-close-fail"),
+    ],
+)
+def test_unit_of_work_commit_failure_ends_transaction(monkeypatch, fail_rollback, fail_close):
+    connection = Mock(spec=sqlite3.Connection)
+    commit_error = sqlite3.OperationalError("Commit failed")
+    connection.commit.side_effect = commit_error
+    if fail_rollback:
+        connection.rollback.side_effect = sqlite3.OperationalError("Rollback failed")
+    if fail_close:
+        connection.close.side_effect = sqlite3.OperationalError("Close failed")
+    monkeypatch.setattr(unit_of_work, "open_connection", lambda: connection)
+
+    with UnitOfWork() as uow:
+        with pytest.raises(sqlite3.OperationalError) as exc_info:
+            uow.commit()
+
+        assert exc_info.value is commit_error
+        with pytest.raises(RuntimeError, match="no active connection"):
+            _ = uow.connection
+        with pytest.raises(RuntimeError, match="no active connection"):
+            uow.commit()
+
+    with pytest.raises(RuntimeError, match="entered once"):
+        with uow:
+            pytest.fail("A second transaction was opened")
+
+    assert connection.mock_calls == [call.execute("BEGIN"), call.commit(), call.rollback(), call.close()]
+
+
+def test_unit_of_work_rolls_back_and_closes_without_commit(initialized_database):
+    with UnitOfWork() as uow:
+        connection = uow.connection
+        connection.execute("INSERT INTO sensor_types (code, name) VALUES ('DHT', 'DHT')")
+
+    with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
+        connection.execute("SELECT 1")
+    with database.get_connection() as connection:
+        assert connection.execute("SELECT code FROM sensor_types").fetchall() == []
+
+
+def test_unit_of_work_rolls_back_and_closes_on_error(initialized_database):
+    with pytest.raises(RuntimeError, match="Simulated failure"):
+        with UnitOfWork() as uow:
+            connection = uow.connection
+            connection.execute("INSERT INTO sensor_types (code, name) VALUES ('DHT', 'DHT')")
+            raise RuntimeError("Simulated failure")
+
+    with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
+        connection.execute("SELECT 1")
+    with database.get_connection() as connection:
+        assert connection.execute("SELECT code FROM sensor_types").fetchall() == []
+
+
+def test_unit_of_work_instances_use_independent_connections(initialized_database):
+    with UnitOfWork() as writer:
+        writer.connection.execute(
+            "INSERT INTO sensor_types (code, name) VALUES ('DHT', 'DHT')"
+        )
+        with UnitOfWork() as reader:
+            assert reader.connection is not writer.connection
+            assert reader.connection.execute("SELECT code FROM sensor_types").fetchall() == []
+
+        assert writer.connection.execute("SELECT code FROM sensor_types").fetchall() == [("DHT",)]
+        writer.commit()
+
+
+def test_unit_of_work_enforces_foreign_keys(initialized_database):
+    with UnitOfWork() as uow:
+        assert uow.connection.execute("PRAGMA foreign_keys").fetchone() == (1,)
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY constraint failed"):
+            uow.connection.execute(
+                "INSERT INTO sensors (code, name, sensor_type_id, created_at) "
+                "VALUES ('DHT', 'DHT', 999, '2026-01-01T00:00:00')"
+            )

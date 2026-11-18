@@ -93,7 +93,7 @@ def initialize_database():
             CREATE TABLE IF NOT EXISTS measurement_values (
                 id INTEGER PRIMARY KEY,
                 reading_id INTEGER NOT NULL,
-                measurement_type_id INTEGER,
+                measurement_type_id INTEGER NOT NULL,
                 value NOT NULL,
                 
                 FOREIGN KEY (reading_id)

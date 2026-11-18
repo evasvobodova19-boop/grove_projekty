@@ -27,6 +27,79 @@ def isolated_database(tmp_path, monkeypatch):
     return database_file
 
 
+@pytest.fixture
+def reading_and_measurement_type(isolated_database):
+    database.initialize_database()
+
+    with database.get_connection() as connection:
+        sensor_type_id = connection.execute(
+            "INSERT INTO sensor_types (code, name) VALUES (?, ?)",
+            ("DHT", "Temperature and humidity sensor"),
+        ).lastrowid
+        sensor_id = connection.execute(
+            "INSERT INTO sensors (code, name, sensor_type_id, created_at) "
+            "VALUES (?, ?, ?, ?)",
+            ("DHT_1", "Room sensor", sensor_type_id, "2026-01-01T00:00:00"),
+        ).lastrowid
+        reading_id = connection.execute(
+            "INSERT INTO readings (sensor_id, measured_at, created_at) "
+            "VALUES (?, ?, ?)",
+            (sensor_id, "2026-01-01T00:00:00", "2026-01-01T00:00:00"),
+        ).lastrowid
+        data_type_id = connection.execute(
+            "INSERT INTO data_types (code, name) VALUES (?, ?)",
+            ("REAL", "Real number"),
+        ).lastrowid
+        measurement_type_id = connection.execute(
+            "INSERT INTO measurement_types (code, name, data_type_id) "
+            "VALUES (?, ?, ?)",
+            ("TEMPERATURE", "Temperature", data_type_id),
+        ).lastrowid
+
+    return reading_id, measurement_type_id
+
+
+@pytest.mark.parametrize(
+    "use_null, error_message",
+    [
+        pytest.param(
+            True, r"NOT NULL constraint failed: measurement_values\.measurement_type_id",
+            id="null-type",
+        ),
+        pytest.param(False, "FOREIGN KEY constraint failed", id="nonexistent-type"),
+    ],
+)
+def test_measurement_value_rejects_invalid_type(
+    reading_and_measurement_type, use_null, error_message
+):
+    reading_id, measurement_type_id = reading_and_measurement_type
+    invalid_type_id = None if use_null else measurement_type_id + 1
+
+    with database.get_connection() as connection:
+        with pytest.raises(sqlite3.IntegrityError, match=error_message):
+            connection.execute(
+                "INSERT INTO measurement_values "
+                "(reading_id, measurement_type_id, value) VALUES (?, ?, ?)",
+                (reading_id, invalid_type_id, 21.5),
+            )
+
+
+def test_measurement_value_accepts_existing_type(reading_and_measurement_type):
+    reading_id, measurement_type_id = reading_and_measurement_type
+
+    with database.get_connection() as connection:
+        connection.execute(
+            "INSERT INTO measurement_values "
+            "(reading_id, measurement_type_id, value) VALUES (?, ?, ?)",
+            (reading_id, measurement_type_id, 21.5),
+        )
+
+    with database.get_connection() as connection:
+        assert connection.execute(
+            "SELECT reading_id, measurement_type_id, value FROM measurement_values"
+        ).fetchall() == [(reading_id, measurement_type_id, 21.5)]
+
+
 def test_initialize_creates_schema(isolated_database):
     assert not isolated_database.parent.exists()
 

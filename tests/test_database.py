@@ -445,6 +445,34 @@ def initialized_database(isolated_database):
     database.initialize_database()
 
 
+@pytest.mark.parametrize(
+    "first, second", [("sensors", "measurements"), ("measurements", "sensors")]
+)
+def test_unit_of_work_creates_repositories_only_on_first_access(monkeypatch, first, second):
+    connection = Mock(spec=sqlite3.Connection)
+    constructors = {"sensors": Mock(), "measurements": Mock()}
+    monkeypatch.setattr(unit_of_work, "open_connection", lambda: connection)
+    monkeypatch.setattr(unit_of_work, "SensorRepository", constructors["sensors"])
+    monkeypatch.setattr(unit_of_work, "MeasurementRepository", constructors["measurements"])
+    uow = UnitOfWork()
+
+    for name in constructors:
+        with pytest.raises(RuntimeError, match="no active connection"):
+            getattr(uow, name)
+
+    with uow:
+        for constructor in constructors.values():
+            constructor.assert_not_called()
+
+        assert getattr(uow, first) is constructors[first].return_value
+        constructors[second].assert_not_called()
+        assert getattr(uow, second) is constructors[second].return_value
+
+        for name, constructor in constructors.items():
+            assert getattr(uow, name) is constructor.return_value
+            constructor.assert_called_once_with(uow.connection)
+
+
 def test_unit_of_work_commit_finishes_transaction(initialized_database):
     uow = UnitOfWork()
     with uow:
@@ -484,6 +512,7 @@ def test_unit_of_work_commit_failure_ends_transaction(monkeypatch, fail_rollback
     monkeypatch.setattr(unit_of_work, "open_connection", lambda: connection)
 
     with UnitOfWork() as uow:
+        _ = uow.sensors, uow.measurements
         with pytest.raises(sqlite3.OperationalError) as exc_info:
             uow.commit()
 
@@ -492,6 +521,9 @@ def test_unit_of_work_commit_failure_ends_transaction(monkeypatch, fail_rollback
             _ = uow.connection
         with pytest.raises(RuntimeError, match="no active connection"):
             uow.commit()
+        for name in ("sensors", "measurements"):
+            with pytest.raises(RuntimeError, match="no active connection"):
+                getattr(uow, name)
 
     with pytest.raises(RuntimeError, match="entered once"):
         with uow:

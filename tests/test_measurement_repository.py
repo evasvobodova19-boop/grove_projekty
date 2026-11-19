@@ -144,6 +144,55 @@ def test_caller_can_roll_back_successful_save(measurement_database):
         assert row_counts(observer) == (0, 0)
 
 
+def test_unit_of_work_repositories_share_transaction(measurement_database):
+    reading = SensorReading("NEW_SENSOR", MEASURED_AT, (TEMPERATURE, HUMIDITY))
+    with closing(database.open_connection()) as observer:
+        with UnitOfWork() as uow:
+            uow.connection.execute(
+                "INSERT INTO sensors (code, name, sensor_type_id, created_at) "
+                "VALUES (?, ?, (SELECT id FROM sensor_types WHERE code = ?), ?)",
+                ("NEW_SENSOR", "New test sensor", "DHT", MEASURED_AT.isoformat()),
+            )
+            assert uow.sensors.get_by_code("NEW_SENSOR").code == "NEW_SENSOR"
+            reading_id = uow.measurements.save(reading)
+            assert row_counts(uow.connection) == (1, 2)
+            assert row_counts(observer) == (0, 0)
+            assert observer.execute(
+                "SELECT id FROM sensors WHERE code = ?", ("NEW_SENSOR",)
+            ).fetchone() is None
+
+            uow.commit()
+            assert row_counts(observer) == (1, 2)
+            assert observer.execute(
+                "SELECT s.code FROM readings AS r JOIN sensors AS s ON s.id = r.sensor_id "
+                "WHERE r.id = ?",
+                (reading_id,),
+            ).fetchone() == ("NEW_SENSOR",)
+
+
+@pytest.mark.parametrize("commit", [True, False], ids=["commit", "context-exit"])
+def test_unit_of_work_repositories_are_unusable_after_close(measurement_database, commit):
+    reading = SensorReading("SENSOR_1", MEASURED_AT, (TEMPERATURE,))
+    uow = UnitOfWork()
+
+    def assert_inactive():
+        for name in ("sensors", "measurements"):
+            with pytest.raises(RuntimeError, match="no active connection"):
+                getattr(uow, name)
+        with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
+            sensors.get_by_code("SENSOR_1")
+        with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
+            measurements.save(reading)
+
+    with uow:
+        sensors = uow.sensors
+        measurements = uow.measurements
+        if commit:
+            uow.commit()
+            assert_inactive()
+    assert_inactive()
+
+
 @pytest.mark.parametrize("use_unit_of_work", [False, True], ids=["explicit", "unit-of-work"])
 def test_rollback_removes_partial_write(measurement_database, use_unit_of_work):
     with database.get_connection() as connection:
@@ -162,23 +211,28 @@ def test_rollback_removes_partial_write(measurement_database, use_unit_of_work):
 
     reading = SensorReading("SENSOR_1", MEASURED_AT, (TEMPERATURE, HUMIDITY))
 
-    def save_and_check_partial_write(connection):
+    def save_and_check_partial_write(repository, connection):
         try:
-            MeasurementRepository(connection).save(reading)
+            repository.save(reading)
         except sqlite3.IntegrityError:
             assert connection.in_transaction
             assert row_counts(connection) == (1, 1)
             raise
 
     if use_unit_of_work:
+        uow = UnitOfWork()
         with pytest.raises(sqlite3.IntegrityError, match="second value rejected"):
-            with UnitOfWork() as uow:
-                save_and_check_partial_write(uow.connection)
+            with uow:
+                _ = uow.sensors
+                save_and_check_partial_write(uow.measurements, uow.connection)
+        for name in ("sensors", "measurements"):
+            with pytest.raises(RuntimeError, match="no active connection"):
+                getattr(uow, name)
     else:
         with closing(database.open_connection()) as connection:
             connection.execute("BEGIN")
             with pytest.raises(sqlite3.IntegrityError, match="second value rejected"):
-                save_and_check_partial_write(connection)
+                save_and_check_partial_write(MeasurementRepository(connection), connection)
             connection.rollback()
 
     with closing(database.open_connection()) as observer:

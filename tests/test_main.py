@@ -1,6 +1,7 @@
 import importlib
 import logging
 import sys
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import Mock, call
 
@@ -21,7 +22,6 @@ def app(monkeypatch):
 
         monkeypatch.setattr(application, "initialize_database", Mock())
         monkeypatch.setattr(application, "seed_database", Mock())
-        monkeypatch.setattr(application, "time", SimpleNamespace(sleep=Mock()))
         monkeypatch.setattr(application, "SENSORS", {
             "DHT_01": {"port": 4, "hardware_type": 0, "enabled": True}
         })
@@ -34,7 +34,10 @@ def test_main_reads_and_displays_measurements_after_sensor_error(app, monkeypatc
     monkeypatch.setitem(sys.modules, "grovepi", SimpleNamespace(dht=driver))
     reader_factory = Mock(wraps=application.DHTReader)
     monkeypatch.setattr(application, "DHTReader", reader_factory)
-    application.time.sleep.side_effect = [None, None, None, KeyboardInterrupt()]
+    sleep = Mock(side_effect=[None, None, None, KeyboardInterrupt()])
+    monkeypatch.setattr(
+        application, "MeasurementRunner", partial(application.MeasurementRunner, sleep=sleep)
+    )
 
     with caplog.at_level(logging.INFO):
         application.main()
@@ -48,7 +51,7 @@ def test_main_reads_and_displays_measurements_after_sensor_error(app, monkeypatc
         call("Temp: 23.5 C\nHum: --"),
         call("Temp: --\nHum: 61.0 %"),
     ]
-    assert application.time.sleep.call_args_list == [call(application.MEASUREMENT_INTERVAL)] * 4
+    assert sleep.call_args_list == [call(application.MEASUREMENT_INTERVAL)] * 4
     assert sum(message.startswith("SensorReading(") for message in caplog.messages) == 3
     assert any(message.startswith("Measurement error:") and "I2C" in message
                for message in caplog.messages)
@@ -61,10 +64,12 @@ def test_main_skips_disabled_sensor(app, monkeypatch):
     monkeypatch.setitem(sys.modules, "grovepi", None)
     reader_factory = Mock()
     monkeypatch.setattr(application, "DHTReader", reader_factory)
+    runner_factory = Mock()
+    monkeypatch.setattr(application, "MeasurementRunner", runner_factory)
 
     application.main()
 
     reader_factory.assert_not_called()
     lcd.setRGB.assert_not_called()
     lcd.setText.assert_not_called()
-    application.time.sleep.assert_not_called()
+    runner_factory.assert_not_called()

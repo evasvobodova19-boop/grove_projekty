@@ -1,4 +1,3 @@
-import time
 import logging
 
 from config import MEASUREMENT_INTERVAL, SENSORS
@@ -6,6 +5,7 @@ from sensor_reader import DHTReader
 from display import initialize_display, show_measurement, show_error
 from database import initialize_database
 from database_seed import seed_database
+from measurement_runner import MeasurementRunner
 
 logging.basicConfig(
     level=logging.INFO,
@@ -28,26 +28,14 @@ def main():
 
     reader = DHTReader(sensor_code, sensor["port"], sensor["hardware_type"], dht)
     initialize_display()
-    
+    runner = MeasurementRunner(reader, MEASUREMENT_INTERVAL, show_measurement, show_error)
+
     try:
-    
-        while True:
-            try:
-                measurement = reader.read()
-
-                logging.info(measurement)
-
-                show_measurement(measurement)
-
-            except Exception as error:
-                logging.error("Measurement error: %s", error)
-                show_error()
-
-            time.sleep(MEASUREMENT_INTERVAL)
-            
+        runner.run()
     except KeyboardInterrupt:
         logging.info("Application was closed by user")
-    
+
+
 if __name__ == "__main__":
     main()
 

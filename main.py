@@ -6,6 +6,8 @@ from display import initialize_display, show_measurement, show_error
 from database import initialize_database
 from database_seed import seed_database
 from measurement_runner import MeasurementRunner
+from measurement_service import MeasurementService
+from sensor_registration import register_sensors
 
 logging.basicConfig(
     level=logging.INFO,
@@ -17,6 +19,7 @@ logging.basicConfig(
 def main():
     initialize_database()
     seed_database()
+    register_sensors()
 
     sensor_code = "DHT_01"
     sensor = SENSORS[sensor_code]
@@ -28,7 +31,11 @@ def main():
 
     reader = DHTReader(sensor_code, sensor["port"], sensor["hardware_type"], dht)
     initialize_display()
-    runner = MeasurementRunner(reader, MEASUREMENT_INTERVAL, show_measurement, show_error)
+    service = MeasurementService()
+    runner = MeasurementRunner(
+        reader, MEASUREMENT_INTERVAL, show_measurement, show_error,
+        save_measurement=service.save,
+    )
 
     try:
         runner.run()

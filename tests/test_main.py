@@ -20,16 +20,21 @@ def app(monkeypatch):
             del sys.modules[name]
         application = importlib.import_module("main")
 
-        monkeypatch.setattr(application, "initialize_database", Mock())
-        monkeypatch.setattr(application, "seed_database", Mock())
+        startup = Mock()
+        for name in ("initialize_database", "seed_database", "register_sensors"):
+            monkeypatch.setattr(application, name, getattr(startup, name))
+        monkeypatch.setattr(application, "MeasurementService", Mock())
         monkeypatch.setattr(application, "SENSORS", {
             "DHT_01": {"port": 4, "hardware_type": 0, "enabled": True}
         })
-        yield application, lcd
+        yield application, lcd, startup
+        assert startup.mock_calls == [
+            call.initialize_database(), call.seed_database(), call.register_sensors()
+        ]
 
 
 def test_main_reads_and_displays_measurements_after_sensor_error(app, monkeypatch, caplog):
-    application, lcd = app
+    application, lcd, _ = app
     driver = Mock(side_effect=[OSError("I2C"), (0, 65), (23.5, None), (None, 61)])
     monkeypatch.setitem(sys.modules, "grovepi", SimpleNamespace(dht=driver))
     reader_factory = Mock(wraps=application.DHTReader)
@@ -53,13 +58,16 @@ def test_main_reads_and_displays_measurements_after_sensor_error(app, monkeypatc
     ]
     assert sleep.call_args_list == [call(application.MEASUREMENT_INTERVAL)] * 4
     assert sum(message.startswith("SensorReading(") for message in caplog.messages) == 3
+    application.MeasurementService.assert_called_once_with()
+    saved = application.MeasurementService.return_value.save.call_args_list
+    assert [len(args[0][0].values) for args in saved] == [2, 1, 1]
     assert any(message.startswith("Measurement error:") and "I2C" in message
                for message in caplog.messages)
     assert "Application was closed by user" in caplog.messages
 
 
 def test_main_skips_disabled_sensor(app, monkeypatch):
-    application, lcd = app
+    application, lcd, _ = app
     application.SENSORS["DHT_01"]["enabled"] = False
     monkeypatch.setitem(sys.modules, "grovepi", None)
     reader_factory = Mock()
@@ -73,3 +81,4 @@ def test_main_skips_disabled_sensor(app, monkeypatch):
     lcd.setRGB.assert_not_called()
     lcd.setText.assert_not_called()
     runner_factory.assert_not_called()
+    application.MeasurementService.assert_not_called()

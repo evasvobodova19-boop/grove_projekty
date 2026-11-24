@@ -28,9 +28,13 @@ Projekt slouží také k praktickému procvičování architektury aplikací v P
 | `sensor_reader.py`, `measurement_models.py` | Rozhraní `SensorReader`, čtení a kontrola hodnot DHT11, datový model `SensorReading`. |
 | `display.py` | Inicializace LCD a formátování naměřených hodnot a chybového stavu. |
 | `measurement_runner.py` | Měřicí smyčka, logování a nezávislá obsluha chyb čtení, zobrazení a ukládání. Ukládání volá přes předanou funkci. |
-| `measurement_service.py`, `unit_of_work.py` | Validace měření proti definici senzoru a jedna transakce na měření včetně rollbacku při chybě. |
-| `measurement_repository.py`, `sensor_repository.py` | Zápis měření a načítání definic senzorů ze SQLite. |
-| `database.py`, `database_seed.py`, `sensor_registration.py` | Připojení a schéma SQLite, výchozí číselníky a registrace nakonfigurovaných senzorů. |
+| `measurement_service.py` | Ověřuje měření podle definice senzoru a každé měření ukládá v samostatné transakci. |
+| `unit_of_work.py` | Pro každé použití spravuje jedno spojení SQLite a jednu transakci. Repozitáře toto spojení sdílejí. |
+| `measurement_repository.py`, `sensor_repository.py` | Přes předané spojení ukládají měření, načítají definice senzorů a vkládají nové senzory. |
+| `database.py`, `database_seed.py` | Otevírají spojení SQLite se zapnutou kontrolou cizích klíčů, definují schéma a plní číselníky. Vytvoření schématu a plnění číselníků používají předané spojení. |
+| `database_initializer.py`, `sensor_registration.py` | Připravují schéma a číselníky a poté v samostatné transakci registrují nakonfigurované senzory přes `SensorRepository`. |
+
+`UnitOfWork` zahájí transakci při vstupu do bloku `with`. Volající úspěšné změny výslovně potvrdí voláním `commit()`. Při opuštění bloku s otevřenou transakcí provede `UnitOfWork` rollback a uzavře spojení.
 
 ## Spuštění na Raspberry Pi
 
@@ -42,7 +46,9 @@ Projekt slouží také k praktickému procvičování architektury aplikací v P
    python3 main.py
    ```
 
-Databáze se při startu vytvoří v `data/monitoring.db`. Aplikaci ukončíte pomocí Ctrl+C. Pro samostatné ověření senzoru a displeje slouží skripty v `hardware_tests/`.
+Při startu aplikace vytvoří chybějící objekty schématu v `data/monitoring.db` a v téže transakci doplní číselníky. Po potvrzení této transakce zaregistruje v další transakci všechny nakonfigurované senzory a zachová existující záznamy senzorů. Selhání kteréhokoli kroku zabrání spuštění měřicí smyčky. Při selhání registrace se její transakce vrátí a změny z přípravy databáze zůstanou uložené.
+
+Aplikaci ukončíte pomocí Ctrl+C. Pro samostatné ověření senzoru a displeje slouží skripty v `hardware_tests/`.
 
 ## Automatické testy
 
@@ -52,7 +58,7 @@ V prostředí s dostupným pytestem spusťte z kořene projektu:
 python -m pytest
 ```
 
-Testy v `tests/` nahrazují hardware a používají dočasnou SQLite databázi. Pokrývají mimo jiné částečná měření, selhání displeje a rollback při chybě zápisu.
+Testy v `tests/` používají simulovaný hardware a dočasné databáze SQLite. Pokrývají částečná měření, selhání displeje, rollback při přípravě databáze, registraci senzorů a zápisu měření i chyby při startu, které zabrání spuštění měření.
 
 ## Další rozvoj
 
@@ -63,4 +69,4 @@ Testy v `tests/` nahrazují hardware a používají dočasnou SQLite databázi. 
 
 ## Aktuální stav
 
-Aplikace v současné verzi obsluhuje jeden senzor (`DHT_01`). Automatické testy proběhly na Pythonu 3.14 a ověřily měřicí cyklus a ukládání se simulovaným hardwarem. Funkčnost aplikace byla ověřena na Raspberry Pi s Pythonem 3.7.3. Dlouhodobý nepřetržitý provoz zbývá ověřit.
+Aplikace v současné verzi obsluhuje jeden senzor (`DHT_01`). Automatické testy refaktoringu databáze proběhly na Pythonu 3.14 se simulovaným hardwarem. Funkčnost předchozí verze byla ověřena na Raspberry Pi s Pythonem 3.7.3. Ověření upravené verze a dlouhodobého nepřetržitého provozu na Raspberry Pi ještě zbývá.

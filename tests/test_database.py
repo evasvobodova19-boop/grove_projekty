@@ -5,8 +5,9 @@ from unittest.mock import Mock, call
 import pytest
 
 import database
+import database_initializer
 import unit_of_work
-from database_seed import seed_database
+from database_initializer import initialize_database
 from unit_of_work import UnitOfWork
 
 
@@ -35,9 +36,12 @@ def isolated_database(tmp_path, monkeypatch):
 
 @pytest.fixture
 def reading_and_measurement_type(isolated_database):
-    database.initialize_database()
+    with UnitOfWork() as uow:
+        database.create_schema(uow.connection)
+        uow.commit()
 
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         sensor_type_id = connection.execute(
             "INSERT INTO sensor_types (code, name) VALUES (?, ?)",
             ("DHT", "Temperature and humidity sensor"),
@@ -61,6 +65,7 @@ def reading_and_measurement_type(isolated_database):
             "VALUES (?, ?, ?)",
             ("TEMPERATURE", "Temperature", data_type_id),
         ).lastrowid
+        uow.commit()
 
     return reading_id, measurement_type_id
 
@@ -81,7 +86,8 @@ def test_measurement_value_rejects_invalid_type(
     reading_id, measurement_type_id = reading_and_measurement_type
     invalid_type_id = None if use_null else measurement_type_id + 1
 
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         with pytest.raises(sqlite3.IntegrityError, match=error_message):
             connection.execute(
                 "INSERT INTO measurement_values "
@@ -93,27 +99,33 @@ def test_measurement_value_rejects_invalid_type(
 def test_measurement_value_accepts_existing_type(reading_and_measurement_type):
     reading_id, measurement_type_id = reading_and_measurement_type
 
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         connection.execute(
             "INSERT INTO measurement_values "
             "(reading_id, measurement_type_id, value) VALUES (?, ?, ?)",
             (reading_id, measurement_type_id, 21.5),
         )
+        uow.commit()
 
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         assert connection.execute(
             "SELECT reading_id, measurement_type_id, value FROM measurement_values"
         ).fetchall() == [(reading_id, measurement_type_id, 21.5)]
 
 
-def test_initialize_creates_schema(isolated_database):
+def test_create_schema_creates_schema(isolated_database):
     assert not isolated_database.parent.exists()
 
-    database.initialize_database()
+    with UnitOfWork() as uow:
+        database.create_schema(uow.connection)
+        uow.commit()
 
     assert isolated_database.is_file()
 
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         tables = {
             row[0]
             for row in connection.execute(
@@ -149,10 +161,13 @@ def test_initialize_creates_schema(isolated_database):
         assert value_columns == ["measurement_type_id"]
 
 
-def test_initialize_is_idempotent(isolated_database):
-    database.initialize_database()
+def test_create_schema_is_idempotent(isolated_database):
+    with UnitOfWork() as uow:
+        database.create_schema(uow.connection)
+        uow.commit()
 
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         connection.execute(
             "INSERT INTO sensor_types (code, name) VALUES (?, ?)",
             ("DHT", "Temperature and humidity sensor"),
@@ -164,10 +179,14 @@ def test_initialize_is_idempotent(isolated_database):
             "SELECT type, name, tbl_name, sql FROM sqlite_master "
             "ORDER BY type, name"
         ).fetchall()
+        uow.commit()
 
-    database.initialize_database()
+    with UnitOfWork() as uow:
+        database.create_schema(uow.connection)
+        uow.commit()
 
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         assert connection.execute(
             "SELECT id, code, name FROM sensor_types ORDER BY id"
         ).fetchall() == original_rows
@@ -178,10 +197,13 @@ def test_initialize_is_idempotent(isolated_database):
         ).fetchall() == original_schema
 
 
-def test_initialize_leaves_tables_empty(isolated_database):
-    database.initialize_database()
+def test_create_schema_leaves_tables_empty(isolated_database):
+    with UnitOfWork() as uow:
+        database.create_schema(uow.connection)
+        uow.commit()
 
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         for table in sorted(TABLES):
             # Table names come from the fixed list above, not user input.
             count = connection.execute(
@@ -192,7 +214,8 @@ def test_initialize_leaves_tables_empty(isolated_database):
 
 
 def test_sensor_type_measurement_mapping_constraints(initialized_database):
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         sensor_type_id = connection.execute(
             "INSERT INTO sensor_types (code, name) VALUES ('TEST', 'Test sensor')"
         ).lastrowid
@@ -233,9 +256,10 @@ def measurement_mappings(connection):
     ).fetchall()
 
 
-def test_initialize_and_seed_preserve_custom_mappings(initialized_database):
-    seed_database()
-    with database.get_connection() as connection:
+def test_initialize_and_seed_preserve_custom_mappings(isolated_database):
+    initialize_database()
+    with UnitOfWork() as uow:
+        connection = uow.connection
         assert measurement_mappings(connection) == [("DHT", "HUMIDITY"), ("DHT", "TEMPERATURE")]
         connection.execute(
             "INSERT INTO sensor_types (code, name) VALUES ('CUSTOM', 'Custom sensor')"
@@ -245,43 +269,77 @@ def test_initialize_and_seed_preserve_custom_mappings(initialized_database):
             "VALUES ((SELECT id FROM sensor_types WHERE code = 'CUSTOM'), "
             "(SELECT id FROM measurement_types WHERE code = 'TEMPERATURE'))"
         )
+        uow.commit()
 
-    database.initialize_database()
-    seed_database()
+    initialize_database()
 
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         assert measurement_mappings(connection) == [
             ("CUSTOM", "TEMPERATURE"), ("DHT", "HUMIDITY"), ("DHT", "TEMPERATURE")
         ]
 
 
-def test_initialize_adds_mapping_table_to_existing_database(isolated_database):
+@pytest.mark.parametrize("fail_seed", [False, True], ids=["success", "seed-failure"])
+def test_initialize_existing_database(isolated_database, fail_seed):
     original_schema = Path(__file__).with_name("fixtures") / "schema_before_sensor_type_measurements.sql"
-    with database.get_connection() as connection:
-        connection.executescript(original_schema.read_text(encoding="utf-8"))
+    with UnitOfWork() as uow:
+        connection = uow.connection
+        # This fixed fixture contains only plain CREATE TABLE and CREATE INDEX statements.
+        for statement in original_schema.read_text(encoding="utf-8").strip().rstrip(";").split(";"):
+            connection.execute(statement)
         tables = connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
         assert {row[0] for row in tables} == TABLES - {"sensor_type_measurement_types"}
-        connection.executescript("""
-            INSERT INTO sensor_types (id, code, name) VALUES (10, 'DHT', 'Original DHT');
-            INSERT INTO data_types (id, code, name) VALUES (20, 'REAL', 'Original real');
-            INSERT INTO measurement_types (id, code, name, data_type_id)
-                VALUES (30, 'TEMPERATURE', 'Original temperature', 20);
-            INSERT INTO sensors (id, code, name, sensor_type_id, created_at)
-                VALUES (40, 'DHT_1', 'Original sensor', 10, '2026-01-01T00:00:00');
-            INSERT INTO readings (id, sensor_id, measured_at, created_at)
-                VALUES (50, 40, '2026-01-01T01:00:00', '2026-01-01T01:00:01');
-            INSERT INTO measurement_values (id, reading_id, measurement_type_id, value)
-                VALUES (60, 50, 30, 21.5);
-        """)
+        connection.execute(
+            "INSERT INTO sensor_types (id, code, name) VALUES (10, 'DHT', 'Original DHT')"
+        )
+        connection.execute(
+            "INSERT INTO data_types (id, code, name) VALUES (20, 'REAL', 'Original real')"
+        )
+        connection.execute(
+            "INSERT INTO measurement_types (id, code, name, data_type_id)"
+            " VALUES (30, 'TEMPERATURE', 'Original temperature', 20)"
+        )
+        connection.execute(
+            "INSERT INTO sensors (id, code, name, sensor_type_id, created_at)"
+            " VALUES (40, 'DHT_1', 'Original sensor', 10, '2026-01-01T00:00:00')"
+        )
+        connection.execute(
+            "INSERT INTO readings (id, sensor_id, measured_at, created_at)"
+            " VALUES (50, 40, '2026-01-01T01:00:00', '2026-01-01T01:00:01')"
+        )
+        connection.execute(
+            "INSERT INTO measurement_values (id, reading_id, measurement_type_id, value)"
+            " VALUES (60, 50, 30, 21.5)"
+        )
         historical_rows = {
             table: connection.execute('SELECT * FROM "{}"'.format(table)).fetchall()
             for table in ("sensors", "readings", "measurement_values")
         }
+        if fail_seed:
+            connection.execute("""
+                CREATE TRIGGER reject_humidity
+                BEFORE INSERT ON measurement_types
+                WHEN NEW.code = 'HUMIDITY'
+                BEGIN
+                    SELECT RAISE(ABORT, 'seed rejected');
+                END
+            """)
+            original_database = list(connection.iterdump())
+        uow.commit()
 
-    database.initialize_database()
-    seed_database()
+    if fail_seed:
+        with pytest.raises(sqlite3.IntegrityError, match="seed rejected"):
+            initialize_database()
 
-    with database.get_connection() as connection:
+        with UnitOfWork() as uow:
+            assert list(uow.connection.iterdump()) == original_database
+        return
+
+    initialize_database()
+
+    with UnitOfWork() as uow:
+        connection = uow.connection
         for table, rows in historical_rows.items():
             assert connection.execute('SELECT * FROM "{}"'.format(table)).fetchall() == rows
         assert connection.execute(
@@ -294,64 +352,43 @@ def test_initialize_adds_mapping_table_to_existing_database(isolated_database):
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
-def test_get_connection_commits_changes(isolated_database):
-    database.initialize_database()
+def test_initialize_rolls_back_partial_schema(isolated_database):
+    with UnitOfWork() as uow:
+        # The last CREATE INDEX fails after the tables and first index are created.
+        uow.connection.execute("CREATE TABLE idx_measurement_values_measurement_type_id (id)")
+        original_database = list(uow.connection.iterdump())
+        uow.commit()
 
-    with database.get_connection() as connection:
-        connection.execute(
-            "INSERT INTO sensor_types (code, name) VALUES (?, ?)",
-            ("DHT", "Temperature and humidity sensor"),
-        )
+    with pytest.raises(sqlite3.OperationalError, match="idx_measurement_values_measurement_type_id"):
+        initialize_database()
 
-    with database.get_connection() as connection:
-        rows = connection.execute(
-            "SELECT code, name FROM sensor_types"
-        ).fetchall()
-
-    assert rows == [("DHT", "Temperature and humidity sensor")]
+    with UnitOfWork() as uow:
+        assert list(uow.connection.iterdump()) == original_database
 
 
-def test_get_connection_rolls_back_on_error(isolated_database):
-    database.initialize_database()
+def test_initialize_rolls_back_new_schema_and_seed_together(isolated_database, monkeypatch):
+    seed_database = database_initializer.seed_database
 
-    with database.get_connection() as connection:
-        connection.execute(
-            "INSERT INTO sensor_types (code, name) VALUES (?, ?)",
-            ("EXISTING", "Previously committed"),
-        )
+    def seed_then_fail(connection):
+        seed_database(connection)
+        raise RuntimeError("seed failed")
 
-    with pytest.raises(RuntimeError, match="Simulated failure"):
-        with database.get_connection() as connection:
-            connection.executemany(
-                "INSERT INTO sensor_types (code, name) VALUES (?, ?)",
-                [
-                    ("NEW_1", "First new sensor type"),
-                    ("NEW_2", "Second new sensor type"),
-                ],
-            )
-            raise RuntimeError("Simulated failure")
+    monkeypatch.setattr(database_initializer, "seed_database", seed_then_fail)
 
-    with database.get_connection() as connection:
-        rows = connection.execute(
-            "SELECT code FROM sensor_types ORDER BY code"
-        ).fetchall()
+    with pytest.raises(RuntimeError, match="seed failed"):
+        initialize_database()
 
-    assert rows == [("EXISTING",)]
-
-
-def test_get_connection_enables_foreign_keys(isolated_database):
-    # Foreign key enforcement must be enabled separately on every connection.
-    for _ in range(2):
-        with database.get_connection() as connection:
-            enabled = connection.execute("PRAGMA foreign_keys").fetchone()[0]
-
-            assert enabled == 1
+    with UnitOfWork() as uow:
+        assert uow.connection.execute("SELECT name FROM sqlite_master").fetchall() == []
 
 
 def test_sensor_rejects_nonexistent_sensor_type(isolated_database):
-    database.initialize_database()
+    with UnitOfWork() as uow:
+        database.create_schema(uow.connection)
+        uow.commit()
 
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         assert connection.execute(
             "SELECT COUNT(*) FROM sensor_types WHERE id = ?", (999,)
         ).fetchone()[0] == 0
@@ -369,9 +406,12 @@ def test_sensor_rejects_nonexistent_sensor_type(isolated_database):
 
 
 def test_cannot_delete_sensor_type_used_by_sensor(isolated_database):
-    database.initialize_database()
+    with UnitOfWork() as uow:
+        database.create_schema(uow.connection)
+        uow.commit()
 
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         sensor_type_id = connection.execute(
             "INSERT INTO sensor_types (code, name) VALUES (?, ?)",
             ("DHT", "Temperature and humidity sensor"),
@@ -381,8 +421,10 @@ def test_cannot_delete_sensor_type_used_by_sensor(isolated_database):
             "VALUES (?, ?, ?, ?)",
             ("DHT_1", "Room sensor", sensor_type_id, "2026-01-01T00:00:00"),
         ).lastrowid
+        uow.commit()
 
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         with pytest.raises(
             sqlite3.IntegrityError, match="FOREIGN KEY constraint failed"
         ):
@@ -390,7 +432,8 @@ def test_cannot_delete_sensor_type_used_by_sensor(isolated_database):
                 "DELETE FROM sensor_types WHERE id = ?", (sensor_type_id,)
             )
 
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         assert connection.execute(
             "SELECT code, name FROM sensor_types WHERE id = ?",
             (sensor_type_id,),
@@ -402,9 +445,12 @@ def test_cannot_delete_sensor_type_used_by_sensor(isolated_database):
 
 
 def test_sensor_active_check_constraint(isolated_database):
-    database.initialize_database()
+    with UnitOfWork() as uow:
+        database.create_schema(uow.connection)
+        uow.commit()
 
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         sensor_type_id = connection.execute(
             "INSERT INTO sensor_types (code, name) VALUES (?, ?)",
             ("DHT", "Temperature and humidity sensor"),
@@ -431,8 +477,10 @@ def test_sensor_active_check_constraint(isolated_database):
                     2, "2026-01-01T00:00:00",
                 ),
             )
+        uow.commit()
 
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         rows = connection.execute(
             "SELECT code, active FROM sensors ORDER BY code"
         ).fetchall()
@@ -442,7 +490,9 @@ def test_sensor_active_check_constraint(isolated_database):
 
 @pytest.fixture
 def initialized_database(isolated_database):
-    database.initialize_database()
+    with UnitOfWork() as uow:
+        database.create_schema(uow.connection)
+        uow.commit()
 
 
 @pytest.mark.parametrize(
@@ -489,7 +539,8 @@ def test_unit_of_work_commit_finishes_transaction(initialized_database):
         with uow:
             pytest.fail("A second transaction was opened")
 
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         assert connection.execute("SELECT code FROM sensor_types").fetchall() == [("DHT",)]
 
 
@@ -539,7 +590,8 @@ def test_unit_of_work_rolls_back_and_closes_without_commit(initialized_database)
 
     with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
         connection.execute("SELECT 1")
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         assert connection.execute("SELECT code FROM sensor_types").fetchall() == []
 
 
@@ -552,7 +604,8 @@ def test_unit_of_work_rolls_back_and_closes_on_error(initialized_database):
 
     with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
         connection.execute("SELECT 1")
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         assert connection.execute("SELECT code FROM sensor_types").fetchall() == []
 
 
@@ -569,7 +622,8 @@ def test_unit_of_work_instances_use_independent_connections(initialized_database
         writer.commit()
 
 
-def test_unit_of_work_enforces_foreign_keys(initialized_database):
+@pytest.mark.parametrize("_attempt", [1, 2])
+def test_unit_of_work_enforces_foreign_keys(initialized_database, _attempt):
     with UnitOfWork() as uow:
         assert uow.connection.execute("PRAGMA foreign_keys").fetchone() == (1,)
         with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY constraint failed"):

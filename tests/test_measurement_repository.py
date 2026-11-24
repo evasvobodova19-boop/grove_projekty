@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 import database
-from database_seed import seed_database
+from database_initializer import initialize_database
 from measurement_models import MeasurementValue, SensorReading
 from measurement_repository import MeasurementRepository
 from unit_of_work import UnitOfWork
@@ -20,14 +20,15 @@ HUMIDITY = MeasurementValue("HUMIDITY", 48)
 def measurement_database(tmp_path, monkeypatch):
     monkeypatch.setattr(database, "DATA_DIR", tmp_path)
     monkeypatch.setattr(database, "DATABASE_FILE", tmp_path / "monitoring.db")
-    database.initialize_database()
-    seed_database()
-    with database.get_connection() as connection:
+    initialize_database()
+    with UnitOfWork() as uow:
+        connection = uow.connection
         connection.execute(
             "INSERT INTO sensors (code, name, sensor_type_id, created_at) "
             "VALUES (?, ?, (SELECT id FROM sensor_types WHERE code = ?), ?)",
             ("SENSOR_1", "Test sensor", "DHT", MEASURED_AT.isoformat()),
         )
+        uow.commit()
 
 
 def row_counts(connection):
@@ -38,7 +39,8 @@ def row_counts(connection):
 
 def test_save_stores_reading_and_values(measurement_database):
     reading = SensorReading("SENSOR_1", MEASURED_AT, (TEMPERATURE, HUMIDITY))
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         reading_id = MeasurementRepository(connection).save(reading)
         assert isinstance(reading_id, int)
         assert connection.execute(
@@ -53,22 +55,26 @@ def test_save_stores_reading_and_values(measurement_database):
             (reading_id, "HUMIDITY", 48, "integer"),
             (reading_id, "TEMPERATURE", 21.5, "real"),
         ]
+        uow.commit()
 
 
 def test_save_stores_only_supplied_values(measurement_database):
     reading = SensorReading("SENSOR_1", MEASURED_AT, (TEMPERATURE,))
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         reading_id = MeasurementRepository(connection).save(reading)
         assert row_counts(connection) == (1, 1)
         assert connection.execute(
             "SELECT mv.reading_id, mt.code, mv.value FROM measurement_values AS mv "
             "JOIN measurement_types AS mt ON mt.id = mv.measurement_type_id"
         ).fetchall() == [(reading_id, "TEMPERATURE", 21.5)]
+        uow.commit()
 
 
 def test_save_leaves_application_validation_to_caller(measurement_database):
     reading = SensorReading("SENSOR_1", MEASURED_AT, (MeasurementValue("TEMPERATURE", "warm"),))
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         connection.execute("UPDATE sensors SET active = 0 WHERE code = ?", ("SENSOR_1",))
         connection.execute("DELETE FROM sensor_type_measurement_types")
         reading_id = MeasurementRepository(connection).save(reading)
@@ -76,6 +82,7 @@ def test_save_leaves_application_validation_to_caller(measurement_database):
             "SELECT value, typeof(value) FROM measurement_values WHERE reading_id = ?",
             (reading_id,),
         ).fetchall() == [("warm", "text")]
+        uow.commit()
 
 
 @pytest.mark.parametrize(
@@ -103,13 +110,15 @@ def test_save_rejects_unknown_codes_before_writing(measurement_database, sensor_
 
 def test_save_stores_measurement_and_creation_times_in_utc(measurement_database):
     reading = SensorReading("SENSOR_1", MEASURED_AT, (TEMPERATURE,))
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         before = datetime.now(timezone.utc)
         reading_id = MeasurementRepository(connection).save(reading)
         after = datetime.now(timezone.utc)
         measured_at, created_at = connection.execute(
             "SELECT measured_at, created_at FROM readings WHERE id = ?", (reading_id,)
         ).fetchone()
+        uow.commit()
     assert measured_at == "2026-01-01T12:00:00+00:00"
     created = datetime.fromisoformat(created_at)
     assert created_at.endswith("+00:00")
@@ -195,7 +204,8 @@ def test_unit_of_work_repositories_are_unusable_after_close(measurement_database
 
 @pytest.mark.parametrize("use_unit_of_work", [False, True], ids=["explicit", "unit-of-work"])
 def test_rollback_removes_partial_write(measurement_database, use_unit_of_work):
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         connection.execute(
             """
             CREATE TRIGGER reject_second_value
@@ -208,6 +218,7 @@ def test_rollback_removes_partial_write(measurement_database, use_unit_of_work):
             END
             """
         )
+        uow.commit()
 
     reading = SensorReading("SENSOR_1", MEASURED_AT, (TEMPERATURE, HUMIDITY))
 

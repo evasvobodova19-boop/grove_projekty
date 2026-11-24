@@ -50,3 +50,32 @@ class SensorRepository:
                 if row["measurement_type_code"] is not None
             ),
         )
+
+    def register(self, code: str, name: str, type_code: str, created_at: str) -> None:
+        existing_sensor = self._connection.execute(
+            "SELECT 1 FROM sensors WHERE code = ?", (code,)
+        ).fetchone()
+        if existing_sensor is not None:
+            return
+
+        sensor_type = self._connection.execute(
+            "SELECT id FROM sensor_types WHERE code = ?", (type_code,)
+        ).fetchone()
+        if sensor_type is None:
+            raise ValueError(
+                "Unknown sensor type {!r} for sensor {!r}".format(type_code, code)
+            )
+
+        self._connection.execute(
+            """
+            INSERT INTO sensors (code, name, sensor_type_id, active, created_at)
+            VALUES (?, ?, ?, 1, ?)
+            ON CONFLICT(code) DO NOTHING
+            """,
+            (
+                code,
+                name,
+                sensor_type[0],
+                created_at,
+            ),
+        )

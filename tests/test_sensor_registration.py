@@ -4,16 +4,16 @@ import pytest
 
 import config
 import database
-from database_seed import seed_database
+from database_initializer import initialize_database
 from sensor_registration import register_sensors
+from unit_of_work import UnitOfWork
 
 
 @pytest.fixture
 def configured_sensors(tmp_path, monkeypatch):
     monkeypatch.setattr(database, "DATA_DIR", tmp_path)
     monkeypatch.setattr(database, "DATABASE_FILE", tmp_path / "monitoring.db")
-    database.initialize_database()
-    seed_database()
+    initialize_database()
 
     sensors = {
         "DHT_TEST": {
@@ -34,7 +34,8 @@ def test_registers_new_sensor_as_active(configured_sensors, enabled):
 
     register_sensors()
 
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         code, name, type_code, active, created_at = connection.execute(
             "SELECT sensors.code, sensors.name, sensor_types.code, active, created_at "
             "FROM sensors JOIN sensor_types ON sensor_types.id = sensors.sensor_type_id"
@@ -48,14 +49,16 @@ def test_repeated_registration_keeps_single_sensor(configured_sensors):
     register_sensors()
     register_sensors()
 
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         assert connection.execute("SELECT code FROM sensors").fetchall() == [("DHT_TEST",)]
 
 
 @pytest.mark.parametrize("configured_type", ["DHT", "UNKNOWN"])
 def test_preserves_existing_sensor(configured_sensors, configured_type):
     configured_sensors["DHT_TEST"]["type_code"] = configured_type
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         type_id = connection.execute(
             "INSERT INTO sensor_types (code, name) VALUES ('OTHER', 'Other')"
         ).lastrowid
@@ -65,10 +68,12 @@ def test_preserves_existing_sensor(configured_sensors, configured_type):
             "VALUES (?, ?, ?, ?, ?)",
             existing_sensor,
         )
+        uow.commit()
 
     register_sensors()
 
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         assert connection.execute(
             "SELECT code, name, sensor_type_id, active, created_at FROM sensors"
         ).fetchall() == [existing_sensor]
@@ -82,5 +87,9 @@ def test_unknown_sensor_type_rolls_back_registration(configured_sensors):
     with pytest.raises(ValueError, match="Unknown sensor type 'UNKNOWN_TYPE' for sensor 'UNKNOWN_SENSOR'"):
         register_sensors()
 
-    with database.get_connection() as connection:
-        assert connection.execute("SELECT code FROM sensors").fetchall() == []
+    with UnitOfWork() as uow:
+        assert uow.connection.execute("SELECT code FROM sensors").fetchall() == []
+        assert uow.connection.execute("SELECT code FROM sensor_types").fetchall() == [("DHT",)]
+        assert uow.connection.execute(
+            "SELECT COUNT(*) FROM sensor_type_measurement_types"
+        ).fetchone() == (2,)

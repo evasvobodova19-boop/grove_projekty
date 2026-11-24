@@ -1,7 +1,7 @@
 import pytest
 
 import database
-from database_seed import seed_database
+from database_initializer import initialize_database
 from sensor_models import MeasurementTypeDefinition, SensorDefinition
 from sensor_repository import SensorRepository
 from unit_of_work import UnitOfWork
@@ -11,8 +11,7 @@ from unit_of_work import UnitOfWork
 def seeded_database(tmp_path, monkeypatch):
     monkeypatch.setattr(database, "DATA_DIR", tmp_path)
     monkeypatch.setattr(database, "DATABASE_FILE", tmp_path / "monitoring.db")
-    database.initialize_database()
-    seed_database()
+    initialize_database()
 
 
 def insert_sensor(connection, active=1, type_code="DHT"):
@@ -26,8 +25,10 @@ def insert_sensor(connection, active=1, type_code="DHT"):
 
 @pytest.mark.parametrize("active", [True, False])
 def test_get_by_code_loads_dht_configuration(seeded_database, active):
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         insert_sensor(connection, active=active)
+        uow.commit()
 
     with UnitOfWork() as uow:
         sensor = SensorRepository(uow.connection).get_by_code("SENSOR_1")

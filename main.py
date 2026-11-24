@@ -3,8 +3,7 @@ import logging
 from config import MEASUREMENT_INTERVAL, SENSORS
 from sensor_reader import DHTReader
 from display import initialize_display, show_measurement, show_error
-from database import initialize_database
-from database_seed import seed_database
+from database_initializer import initialize_database
 from measurement_runner import MeasurementRunner
 from measurement_service import MeasurementService
 from sensor_registration import register_sensors
@@ -18,7 +17,6 @@ logging.basicConfig(
 
 def main():
     initialize_database()
-    seed_database()
     register_sensors()
 
     sensor_code = "DHT_01"

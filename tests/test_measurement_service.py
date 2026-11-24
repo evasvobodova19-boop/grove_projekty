@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, Mock, call
 import pytest
 
 import database
-from database_seed import seed_database
+from database_initializer import initialize_database
 from measurement_models import MeasurementValue, SensorReading
 from measurement_service import (
     MeasurementConfigurationError,
@@ -13,6 +13,7 @@ from measurement_service import (
     MeasurementValidationError,
 )
 from sensor_models import MeasurementTypeDefinition, SensorDefinition
+from unit_of_work import UnitOfWork
 
 
 MEASURED_AT = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -126,9 +127,9 @@ def test_save_validates_all_values_before_writing(uow, code, value, error, messa
 def service_database(tmp_path, monkeypatch):
     monkeypatch.setattr(database, "DATA_DIR", tmp_path)
     monkeypatch.setattr(database, "DATABASE_FILE", tmp_path / "monitoring.db")
-    database.initialize_database()
-    seed_database()
-    with database.get_connection() as connection:
+    initialize_database()
+    with UnitOfWork() as uow:
+        connection = uow.connection
         connection.execute("INSERT INTO data_types (code, name) VALUES ('INTEGER', 'Integer')")
         connection.execute(
             "INSERT INTO sensors (code, name, sensor_type_id, created_at) "
@@ -146,13 +147,15 @@ def service_database(tmp_path, monkeypatch):
                 "VALUES ((SELECT id FROM sensor_types WHERE code = 'DHT'), ?)",
                 (measurement_type_id,),
             )
+        uow.commit()
 
 
 @pytest.mark.parametrize("integer", [-(2 ** 63), 2 ** 63 - 1])
 def test_save_commits_supported_values(service_database, integer):
     reading = make_reading(("TEMPERATURE", 21.5), ("COUNT", integer), ("STATUS", "ready"))
     reading_id = MeasurementService().save(reading)
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         assert connection.execute("SELECT id FROM readings").fetchall() == [(reading_id,)]
         assert connection.execute(
             "SELECT mt.code, mv.value, typeof(mv.value) FROM measurement_values AS mv "
@@ -167,13 +170,15 @@ def test_save_commits_supported_values(service_database, integer):
 
 
 def assert_no_reading_rows():
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         assert connection.execute("SELECT COUNT(*) FROM readings").fetchone() == (0,)
         assert connection.execute("SELECT COUNT(*) FROM measurement_values").fetchone() == (0,)
 
 
 def test_save_rolls_back_partial_write_on_database_error(service_database):
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         connection.execute(
             """
             CREATE TRIGGER reject_second_value
@@ -186,6 +191,7 @@ def test_save_rolls_back_partial_write_on_database_error(service_database):
             END
             """
         )
+        uow.commit()
 
     reading = make_reading(("TEMPERATURE", 21.5), ("COUNT", 3))
     with pytest.raises(sqlite3.IntegrityError, match="second value rejected"):

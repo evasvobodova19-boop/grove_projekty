@@ -5,12 +5,13 @@ from unittest.mock import Mock, call
 import pytest
 
 import database
-from database_seed import seed_database
+from database_initializer import initialize_database
 from measurement_models import MeasurementValue, SensorReading
 from measurement_runner import MeasurementRunner
 from measurement_service import MeasurementService
 from sensor_reader import SensorReadError, SensorReader
 from sensor_registration import register_sensors
+from unit_of_work import UnitOfWork
 
 
 @pytest.mark.parametrize("failing_component", ["reader", "display", "both_display_calls", "save"])
@@ -102,11 +103,11 @@ def test_runner_persists_readings_and_recovers_from_rollback(
 ):
     monkeypatch.setattr(database, "DATA_DIR", tmp_path)
     monkeypatch.setattr(database, "DATABASE_FILE", tmp_path / "monitoring.db")
-    database.initialize_database()
-    seed_database()
+    initialize_database()
     register_sensors()
     if reject_second_value:
-        with database.get_connection() as connection:
+        with UnitOfWork() as uow:
+            connection = uow.connection
             connection.execute("""
                 CREATE TRIGGER reject_second_value
                 BEFORE INSERT ON measurement_values
@@ -117,6 +118,7 @@ def test_runner_persists_readings_and_recovers_from_rollback(
                     SELECT RAISE(ABORT, 'second value rejected');
                 END
             """)
+            uow.commit()
 
     full_time = datetime(2026, 1, 1, tzinfo=timezone.utc)
     partial_time = datetime(2026, 1, 2, tzinfo=timezone.utc)
@@ -139,7 +141,8 @@ def test_runner_persists_readings_and_recovers_from_rollback(
 
     assert show_measurement.call_args_list == [call(full), call(partial)]
     show_error.assert_not_called()
-    with database.get_connection() as connection:
+    with UnitOfWork() as uow:
+        connection = uow.connection
         timestamps = connection.execute(
             "SELECT measured_at FROM readings ORDER BY measured_at"
         ).fetchall()

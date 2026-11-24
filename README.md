@@ -28,9 +28,13 @@ The project also provides hands-on practice with Python application architecture
 | `sensor_reader.py`, `measurement_models.py` | Define the `SensorReader` interface and `SensorReading` data model, and read and validate DHT11 values. |
 | `display.py` | Initializes the LCD and formats readings and the error message. |
 | `measurement_runner.py` | Runs the measurement loop, logs results, and handles read, display, and save errors independently. Calls a supplied function to save readings. |
-| `measurement_service.py`, `unit_of_work.py` | Validate readings against the sensor definition and manage one transaction per reading, rolling back on failure. |
-| `measurement_repository.py`, `sensor_repository.py` | Write readings and load sensor definitions from SQLite. |
-| `database.py`, `database_seed.py`, `sensor_registration.py` | Manage the SQLite connection and schema, seed lookup tables, and register configured sensors. |
+| `measurement_service.py` | Validates readings against the sensor definition and saves each reading in its own transaction. |
+| `unit_of_work.py` | Manages one SQLite connection and transaction per use. Repositories share that connection. |
+| `measurement_repository.py`, `sensor_repository.py` | Store readings, load sensor definitions, and insert new sensors using the supplied connection. |
+| `database.py`, `database_seed.py` | Open SQLite connections with foreign-key enforcement enabled, define the schema, and seed lookup tables. Schema creation and seeding use a supplied connection. |
+| `database_initializer.py`, `sensor_registration.py` | Prepare the schema and lookup data, then register configured sensors through `SensorRepository` in a separate transaction. |
+
+`UnitOfWork` begins a transaction when its context opens. The caller explicitly confirms successful changes with `commit()`. Exiting the context with an open transaction rolls it back and closes the connection.
 
 ## Running on Raspberry Pi
 
@@ -42,7 +46,9 @@ The project also provides hands-on practice with Python application architecture
    python3 main.py
    ```
 
-The application creates `data/monitoring.db` at startup. Press Ctrl+C to stop it. Use the scripts in `hardware_tests/` to check the sensor and LCD separately.
+At startup, the application creates any missing schema objects in `data/monitoring.db` and seeds lookup data in the same transaction. Once that transaction commits, it registers all configured sensors in a second transaction and leaves existing sensor records intact. A failure in either step prevents the measurement loop from starting. If registration fails, the registration transaction rolls back and the prepared database remains committed.
+
+Press Ctrl+C to stop the application. Use the scripts in `hardware_tests/` to check the sensor and LCD separately.
 
 ## Automated tests
 
@@ -52,7 +58,7 @@ With pytest available in your Python environment, run this command from the repo
 python -m pytest
 ```
 
-The tests in `tests/` use simulated hardware and a temporary SQLite database. They cover partial readings, display failures, and rollback after a failed write.
+The tests in `tests/` use simulated hardware and temporary SQLite databases. They cover partial readings, display failures, rollback during database preparation, sensor registration and measurement writes, and startup failures that prevent measurement.
 
 ## Roadmap
 
@@ -63,4 +69,4 @@ The tests in `tests/` use simulated hardware and a temporary SQLite database. Th
 
 ## Project status
 
-The current application monitors one sensor (`DHT_01`). The automated tests ran on Python 3.14 and covered the measurement loop and persistence with simulated hardware. The application was functionally verified on a Raspberry Pi running Python 3.7.3. Extended continuous operation remains to be verified.
+The current application monitors one sensor (`DHT_01`). The automated tests for the database refactoring ran on Python 3.14 with simulated hardware. A previous version was functionally verified on a Raspberry Pi running Python 3.7.3. Verification of the refactored version and extended continuous operation on the Raspberry Pi is still pending.

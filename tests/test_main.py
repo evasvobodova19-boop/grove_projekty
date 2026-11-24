@@ -21,20 +21,17 @@ def app(monkeypatch):
         application = importlib.import_module("main")
 
         startup = Mock()
-        for name in ("initialize_database", "seed_database", "register_sensors"):
+        for name in ("initialize_database", "register_sensors"):
             monkeypatch.setattr(application, name, getattr(startup, name))
         monkeypatch.setattr(application, "MeasurementService", Mock())
         monkeypatch.setattr(application, "SENSORS", {
             "DHT_01": {"port": 4, "hardware_type": 0, "enabled": True}
         })
         yield application, lcd, startup
-        assert startup.mock_calls == [
-            call.initialize_database(), call.seed_database(), call.register_sensors()
-        ]
 
 
 def test_main_reads_and_displays_measurements_after_sensor_error(app, monkeypatch, caplog):
-    application, lcd, _ = app
+    application, lcd, startup = app
     driver = Mock(side_effect=[OSError("I2C"), (0, 65), (23.5, None), (None, 61)])
     monkeypatch.setitem(sys.modules, "grovepi", SimpleNamespace(dht=driver))
     reader_factory = Mock(wraps=application.DHTReader)
@@ -47,6 +44,7 @@ def test_main_reads_and_displays_measurements_after_sensor_error(app, monkeypatc
     with caplog.at_level(logging.INFO):
         application.main()
 
+    assert startup.mock_calls == [call.initialize_database(), call.register_sensors()]
     reader_factory.assert_called_once_with("DHT_01", 4, 0, driver)
     assert driver.call_args_list == [call(4, 0)] * 4
     lcd.setRGB.assert_called_once_with(0, 128, 255)
@@ -67,7 +65,7 @@ def test_main_reads_and_displays_measurements_after_sensor_error(app, monkeypatc
 
 
 def test_main_skips_disabled_sensor(app, monkeypatch):
-    application, lcd, _ = app
+    application, lcd, startup = app
     application.SENSORS["DHT_01"]["enabled"] = False
     monkeypatch.setitem(sys.modules, "grovepi", None)
     reader_factory = Mock()
@@ -77,8 +75,36 @@ def test_main_skips_disabled_sensor(app, monkeypatch):
 
     application.main()
 
+    assert startup.mock_calls == [call.initialize_database(), call.register_sensors()]
     reader_factory.assert_not_called()
     lcd.setRGB.assert_not_called()
     lcd.setText.assert_not_called()
     runner_factory.assert_not_called()
+    application.MeasurementService.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "failing_step, expected_calls",
+    [
+        ("initialize_database", [call.initialize_database()]),
+        ("register_sensors", [call.initialize_database(), call.register_sensors()]),
+    ],
+)
+def test_main_stops_startup_on_database_error(app, monkeypatch, failing_step, expected_calls):
+    application, lcd, startup = app
+    getattr(startup, failing_step).side_effect = RuntimeError("startup failed")
+    monkeypatch.setitem(sys.modules, "grovepi", None)
+    reader_factory = Mock()
+    runner_factory = Mock()
+    monkeypatch.setattr(application, "DHTReader", reader_factory)
+    monkeypatch.setattr(application, "MeasurementRunner", runner_factory)
+
+    with pytest.raises(RuntimeError, match="startup failed"):
+        application.main()
+
+    assert startup.mock_calls == expected_calls
+    reader_factory.assert_not_called()
+    runner_factory.assert_not_called()
+    lcd.setRGB.assert_not_called()
+    lcd.setText.assert_not_called()
     application.MeasurementService.assert_not_called()

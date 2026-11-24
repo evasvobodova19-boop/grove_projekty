@@ -22,19 +22,7 @@ Projekt slouží také k praktickému procvičování architektury aplikací v P
 
 ## Architektura
 
-| Modul | Odpovědnost |
-| --- | --- |
-| `main.py`, `config.py` | Nastavení portu, typu senzoru a intervalu, inicializace komponent a ukončení přes Ctrl+C. |
-| `sensor_reader.py`, `measurement_models.py` | Rozhraní `SensorReader`, čtení a kontrola hodnot DHT11, datový model `SensorReading`. |
-| `display.py` | Inicializace LCD a formátování naměřených hodnot a chybového stavu. |
-| `measurement_runner.py` | Měřicí smyčka, logování a nezávislá obsluha chyb čtení, zobrazení a ukládání. Ukládání volá přes předanou funkci. |
-| `measurement_service.py` | Ověřuje měření podle definice senzoru a každé měření ukládá v samostatné transakci. |
-| `unit_of_work.py` | Pro každé použití spravuje jedno spojení SQLite a jednu transakci. Repozitáře toto spojení sdílejí. |
-| `measurement_repository.py`, `sensor_repository.py` | Přes předané spojení ukládají měření, načítají definice senzorů a vkládají nové senzory. |
-| `database.py`, `database_seed.py` | Otevírají spojení SQLite se zapnutou kontrolou cizích klíčů, definují schéma a plní číselníky. Vytvoření schématu a plnění číselníků používají předané spojení. |
-| `database_initializer.py`, `sensor_registration.py` | Připravují schéma a číselníky a poté v samostatné transakci registrují nakonfigurované senzory přes `SensorRepository`. |
-
-`UnitOfWork` zahájí transakci při vstupu do bloku `with`. Volající úspěšné změny výslovně potvrdí voláním `commit()`. Při opuštění bloku s otevřenou transakcí provede `UnitOfWork` rollback a uzavře spojení.
+Aplikace odděluje čtení senzoru a výstup na LCD od měřicí smyčky a ukládání do SQLite. Odpovědnosti komponent, průběh inicializace a měření i databázový model popisuje [dokumentace architektury](docs/architecture.cs.md).
 
 ## Spuštění na Raspberry Pi
 
@@ -45,8 +33,6 @@ Projekt slouží také k praktickému procvičování architektury aplikací v P
    ```sh
    python3 main.py
    ```
-
-Při startu aplikace vytvoří chybějící objekty schématu v `data/monitoring.db` a v téže transakci doplní číselníky. Po potvrzení této transakce zaregistruje v další transakci všechny nakonfigurované senzory a zachová existující záznamy senzorů. Selhání kteréhokoli kroku zabrání spuštění měřicí smyčky. Při selhání registrace se její transakce vrátí a změny z přípravy databáze zůstanou uložené.
 
 Aplikaci ukončíte pomocí Ctrl+C. Pro samostatné ověření senzoru a displeje slouží skripty v `hardware_tests/`.
 

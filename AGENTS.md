@@ -36,7 +36,9 @@
 
 - Review project documentation whenever implementing changes.
 - Update README.md and README.cs.md when changes affect documented functionality, architecture, configuration, installation, or usage.
-- Keep both language versions consistent.
+- Review documentation in docs/ when the architecture or system behavior changes, and update affected content.
+- Keep architecture diagrams aligned with the current implementation.
+- Keep the English and Czech versions of README and docs/ consistent in content.
 - Document implemented behavior, not planned functionality.
 - Avoid unnecessary documentation changes.
 

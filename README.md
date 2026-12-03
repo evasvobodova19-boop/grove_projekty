@@ -55,4 +55,8 @@ The tests in `tests/` use simulated hardware and temporary SQLite databases. The
 
 ## Project status
 
-The current application monitors one sensor (`DHT_01`). The automated tests for the database refactoring ran on Python 3.14 with simulated hardware. A previous version was functionally verified on a Raspberry Pi running Python 3.7.3. Verification of the refactored version and extended continuous operation on the Raspberry Pi is still pending.
+The current application monitors one sensor (`DHT_01`). The automated tests for the database refactoring ran on Python 3.14 with simulated hardware.
+
+The application successfully completed a 60-minute soak test on Raspberry Pi. The first reading was partial and contained an anomalous temperature. [60-minute soak test results](docs/soak-test-2026-12-03.md)
+
+Longer continuous operation still needs verification.

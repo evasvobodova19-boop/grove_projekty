@@ -55,4 +55,8 @@ Testy v `tests/` používají simulovaný hardware a dočasné databáze SQLite.
 
 ## Aktuální stav
 
-Aplikace v současné verzi obsluhuje jeden senzor (`DHT_01`). Automatické testy refaktoringu databáze proběhly na Pythonu 3.14 se simulovaným hardwarem. Funkčnost předchozí verze byla ověřena na Raspberry Pi s Pythonem 3.7.3. Ověření upravené verze a dlouhodobého nepřetržitého provozu na Raspberry Pi ještě zbývá.
+Aplikace v současné verzi obsluhuje jeden senzor (`DHT_01`). Automatické testy refaktoringu databáze proběhly na Pythonu 3.14 se simulovaným hardwarem.
+
+Aplikace úspěšně dokončila 60minutový test nepřetržitého provozu na Raspberry Pi. První odečet byl částečný a obsahoval podezřelou teplotu. [Výsledky 60minutového testu](docs/soak-test-2026-12-03.cs.md)
+
+Delší nepřetržitý provoz ještě zbývá ověřit.

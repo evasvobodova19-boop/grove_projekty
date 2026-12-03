@@ -8,14 +8,17 @@ from measurement_runner import MeasurementRunner
 from measurement_service import MeasurementService
 from sensor_registration import register_sensors
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(message)s",
-    filename="grove_monitor.log"
-)
+
+def configure_logging() -> None:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+        filename="grove_monitor.log"
+    )
 
 
 def main():
+    configure_logging()
     initialize_database()
     register_sensors()
 

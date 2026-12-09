@@ -10,7 +10,16 @@ Projekt slouží také k praktickému procvičování architektury aplikací v P
 
 - Raspberry Pi 3 s rozšiřující deskou GrovePi+.
 - Grove DHT11 na digitálním portu D7 a Grove RGB LCD.
-- Cílové prostředí Python 3.7.3, ovladače `grovepi` a `grove_rgb_lcd`, databáze SQLite a testy v pytestu.
+
+### Cílové nasazení na Raspberry Pi
+
+[60minutový soak test](docs/soak-test-2026-12-03.cs.md) proběhl na Raspbianu 10 Buster s Pythonem 3.7.3, SQLite 3.27.2 a ovladači `grovepi` a `grove_rgb_lcd` z distribuce `grovepi` 1.4.1. Python 3.7.3 zůstává cílovou verzí kvůli kompatibilitě se stávajícím nasazením na Raspberry Pi.
+
+Bezpečnostní podpora Pythonu 3.7 ze strany projektu Python skončila 27. června 2023. Dlouhodobá podpora Debianu Buster, na němž je Raspbian 10 založen, skončila 30. června 2024. Popsané nasazení tak běží ve starším prostředí s omezenou dostupností bezpečnostních aktualizací. [Stav podpory Pythonu](https://devguide.python.org/versions/#unsupported-versions) · [Podpora Debianu Buster](https://www.debian.org/News/2024/20240615)
+
+### Vývoj na Windows
+
+Vývoj probíhá ve VS Code na Windows 11. Kompletní sada automatických testů se simulovaným hardwarem a dočasnými databázemi SQLite prošla na Pythonu 3.14.0 s pytestem 8.4.2. Tento běh ověřuje chování ve vývojovém prostředí. Kompatibilita s Pythonem 3.7.3 vyžaduje samostatné ověření.
 
 ## Co aplikace umí
 
@@ -55,7 +64,7 @@ Testy v `tests/` používají simulovaný hardware a dočasné databáze SQLite.
 
 ## Aktuální stav
 
-Aplikace v současné verzi obsluhuje jeden senzor (`DHT_01`). Automatické testy refaktoringu databáze proběhly na Pythonu 3.14 se simulovaným hardwarem.
+Aplikace v současné verzi obsluhuje jeden senzor (`DHT_01`).
 
 Aplikace úspěšně dokončila 60minutový test nepřetržitého provozu na Raspberry Pi. První odečet byl částečný a obsahoval podezřelou teplotu. [Výsledky 60minutového testu](docs/soak-test-2026-12-03.cs.md)
 

@@ -10,7 +10,16 @@ The project also provides hands-on practice with Python application architecture
 
 - Raspberry Pi 3 with a GrovePi+ expansion board.
 - Grove DHT11 on digital port D7 and a Grove RGB LCD.
-- Python 3.7.3 as the target runtime, the `grovepi` and `grove_rgb_lcd` drivers, SQLite for storage, and pytest for automated tests.
+
+### Target deployment on Raspberry Pi
+
+The [60-minute soak test](docs/soak-test-2026-12-03.md) ran on Raspbian 10 Buster with Python 3.7.3, SQLite 3.27.2, and the `grovepi` and `grove_rgb_lcd` drivers from the `grovepi` 1.4.1 distribution. Python 3.7.3 remains the target for compatibility with the existing Raspberry Pi deployment.
+
+Upstream security support for Python 3.7 ended on 27 June 2023. Debian Long Term Support for Buster, the base of Raspbian 10, ended on 30 June 2024. The documented deployment therefore runs on a legacy stack with limited security update coverage. [Python support status](https://devguide.python.org/versions/#unsupported-versions) · [Debian Buster support](https://www.debian.org/News/2024/20240615)
+
+### Development on Windows
+
+Development uses VS Code on Windows 11. The full automated test suite passed on Python 3.14.0 with pytest 8.4.2, using simulated hardware and temporary SQLite databases. This run verifies behavior in the development environment. Compatibility with Python 3.7.3 requires separate verification.
 
 ## Implemented features
 
@@ -55,7 +64,7 @@ The tests in `tests/` use simulated hardware and temporary SQLite databases. The
 
 ## Project status
 
-The current application monitors one sensor (`DHT_01`). The automated tests for the database refactoring ran on Python 3.14 with simulated hardware.
+The current application monitors one sensor (`DHT_01`).
 
 The application successfully completed a 60-minute soak test on Raspberry Pi. The first reading was partial and contained an anomalous temperature. [60-minute soak test results](docs/soak-test-2026-12-03.md)
 

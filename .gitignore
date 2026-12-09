@@ -8,6 +8,8 @@ venv/
 #Pytest
 .pytest_cache/
 .pytest_temp/
+/.pytest_*/
+/diagnostics/
 
 # Databáze a jejich pomocné soubory
 *.db
@@ -16,15 +18,32 @@ venv/
 *.db-journal
 *.db-wal
 *.db-shm
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
 data/
 
 # Citlivá konfigurace
 .env
 .env.*
 .vscode/sftp.json
+id_rsa
+id_dsa
+id_ecdsa
+id_ed25519
+*.key
+*.pem
+*.ppk
+*.p12
+*.pfx
 
 # Logy
 *.log
+*.log.[0-9]*
+*.log.gz
 
 # Systémové soubory
 .DS_Store
